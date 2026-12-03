@@ -1,0 +1,40 @@
+# SOVEREIGN AI - Runtime Configuration Override
+# Edit this file to change settings without modifying Python source.
+# All values here override the defaults in backend/configuration.py.
+
+[ollama]
+base_url = "http://localhost:11434"
+
+[ocr]
+# Uncomment and set the full path if tesseract is not on your PATH.
+# After installing via: winget install UB-Mannheim.TesseractOCR
+# tesseract_cmd = "C:\\Program Files\\Tesseract-OCR\\tesseract.exe"
+
+[vision]
+# moondream:1.8b is the recommended vision model (~1.5 GB).
+# Pull with: ollama pull moondream:1.8b
+# Vision is disabled until a successful image-analysis test passes.
+model = "moondream:1.8b"
+
+[rag]
+# Local RAG pipeline configuration.
+embed_model      = "nomic-embed-text:latest"
+collection_name  = "sovereign_docs"
+chunk_size       = 400
+chunk_overlap    = 40
+top_k            = 5
+embed_timeout    = 60
+embed_batch_size = 8
+# chroma_path = "knowledge_base/chroma"  # relative to project root
+
+[agent]
+# Maximum number of PLAN→ACT→OBSERVE iterations before the agent stops
+max_steps    = 12
+# Maximum retries per individual tool call
+max_retries  = 2
+# Per-tool execution timeout in seconds
+step_timeout = 120
+# LLM planning call timeout in seconds (increased for cold start: 16s load + 5s generation + buffer)
+plan_timeout = 45
+# Default reasoning model for the orchestrator (changed to llama3.2 for fast, reliable planning)
+model        = "llama3.2:latest"
