@@ -163,14 +163,11 @@ def safe_read(path: Path, encoding: str = "utf-8") -> str | None:
 
 def get_app_db_conn():
     """
-    Return a sqlite3 connection to the application metadata database.
-    Creates the file and parent directory if needed.
+    Return a live database connection (SQLCipher or WAL SQLite) to the
+    application metadata database. Creates the file and parent directory if needed.
     """
-    import sqlite3
-    config.paths.logs.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(config.paths.app_db))
-    conn.row_factory = sqlite3.Row
-    return conn
+    from backend.db_encryption import connect_db
+    return connect_db(config.paths.app_db)
 
 
 def init_app_db() -> None:

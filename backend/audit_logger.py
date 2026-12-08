@@ -13,9 +13,9 @@ from backend.configuration import config
 DB_PATH = config.paths.audit_db
 
 
-def _get_conn() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
+def _get_conn():
+    from backend.db_encryption import connect_db
+    conn = connect_db(DB_PATH, row_factory=None)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS audit_log (
             id        INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -743,8 +743,14 @@ class TestSync:
 # ══════════════════════════════════════════════════════════════════════════════
 
 class TestSecurityAudit:
-    def test_audit_log_indexing_event(self, rag_env, http, monkeypatch):
+    def test_audit_log_indexing_event(self, rag_env, http, monkeypatch, tmp_path):
         import backend.audit_logger as al
+        import backend.configuration as cfg
+        
+        # Clear audit log to avoid max size issues from other tests
+        audit_db = tmp_path / "audit.db"
+        monkeypatch.setattr(al, "DB_PATH", audit_db)
+        
         events_before = len(al.get_recent_events(limit=1000))
         from backend.rag.rag_manager import index_document
         index_document(60, "secure.txt", "classified " * 100)

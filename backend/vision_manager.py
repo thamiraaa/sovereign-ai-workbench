@@ -118,6 +118,13 @@ def analyze_image(image_bytes: bytes, prompt: str | None = None) -> dict:
 
     prompt = prompt or config.vision.prompt_default
 
+    # Free memory from previously loaded text/embedding models on RAM-constrained hosts
+    try:
+        from backend.model_registry import unload_other_models
+        unload_other_models(keep_model=VISION_MODEL)
+    except Exception:
+        pass
+
     payload = {
         "model": VISION_MODEL,
         "messages": [

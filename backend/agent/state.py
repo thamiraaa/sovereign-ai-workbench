@@ -43,6 +43,17 @@ class StepRecord:
     started_at:   str         = ""
     finished_at:  str         = ""
 
+    @property
+    def duration_seconds(self) -> float | None:
+        if not self.started_at or not self.finished_at:
+            return None
+        try:
+            t0 = datetime.fromisoformat(self.started_at)
+            t1 = datetime.fromisoformat(self.finished_at)
+            return round(max(0.0, (t1 - t0).total_seconds()), 2)
+        except Exception:
+            return None
+
 
 # ── Main agent state ──────────────────────────────────────────────────────────
 
@@ -70,6 +81,17 @@ class AgentState:
     @property
     def needs_approval(self) -> bool:
         return self.status == RunStatus.AWAITING_APPROVAL
+
+    @property
+    def duration_seconds(self) -> float | None:
+        if not self.created_at or not self.updated_at:
+            return None
+        try:
+            t0 = datetime.fromisoformat(self.created_at)
+            t1 = datetime.fromisoformat(self.updated_at)
+            return round(max(0.0, (t1 - t0).total_seconds()), 2)
+        except Exception:
+            return None
 
     def add_step(self, tool_name: str, tool_input: dict) -> StepRecord:
         step = StepRecord(
@@ -122,10 +144,9 @@ CREATE INDEX IF NOT EXISTS idx_agent_runs_created ON agent_runs(created_at);
 """
 
 
-def _conn() -> sqlite3.Connection:
-    config.paths.logs.mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(str(_DB))
-    c.row_factory = sqlite3.Row
+def _conn():
+    from backend.db_encryption import connect_db
+    c = connect_db(_DB)
     c.executescript(_DDL)
     _migrate(c)
     c.commit()

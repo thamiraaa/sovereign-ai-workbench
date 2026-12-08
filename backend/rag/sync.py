@@ -177,11 +177,17 @@ def purge_document_vectors(doc_id: int, filename: str = "") -> int:
     return removed
 
 
-def delete_document_everywhere(doc_id: int) -> tuple[bool, str, int]:
+def delete_document_everywhere(doc_id: int, user_role=None) -> tuple[bool, str, int]:
     """
     Full deletion: vectors → file → record.
+    Enforces UPLOAD_DOCUMENTS permission when user_role is provided.
     Returns (success, message, chunks_removed).
     """
+    if user_role is not None:
+        from backend.auth import Permission, has_permission
+        if not has_permission(user_role, Permission.UPLOAD_DOCUMENTS):
+            return False, f"Permission denied: role '{user_role.value}' cannot delete documents.", 0
+
     record = get_document_by_id(doc_id)
     if record is None:
         return False, f"No document with id={doc_id}.", 0

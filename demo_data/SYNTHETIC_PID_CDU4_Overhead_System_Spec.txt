@@ -1,0 +1,20 @@
+[SYNTHETIC DEMO DATA — FOR DEMONSTRATION ONLY]
+DOCUMENT ID: SYN-PID-CDU4-009
+TITLE: CDU-4 Overhead Condenser & Reflux Pump P-104A/B P&ID Explanatory Specification
+=====================================================================================
+
+1. PROCESS OVERVIEW
+Overhead vapor from Crude Distillation Unit CDU-4 exits tower C-401 at 128 deg C and 1.4 bar(g),
+passes through Air/Water Condenser E-402, and collects in Overhead Accumulator Drum V-401.
+Centrifugal reflux pumps P-104A (duty) and P-104B (standby/lead-lag) return naphtha reflux
+through flow control valve FCV-405.
+
+2. INSTRUMENTATION & SAFETY INTERLOCKS
+- PT-401A/B: Drum V-401 pressure transmitters (trip setpoint High-High: 2.3 bar(g)).
+- PSV-401 / PSV-402: Dual spring-loaded relief valves protecting V-401 (set pressure 3.1 bar(g)).
+- XV-404: Motor-operated suction isolation valve on P-104B (interlocked with LSL-402).
+- VI-104B: Bearing housing vibration alarm at 4.5 mm/s RMS; high trip at 7.1 mm/s RMS.
+
+3. PIPING SPECIFICATION
+- Line 4"-NF-4012-CS150: Carbon steel ASTM A106 Gr.B, Schedule 40, nominal wall 8.2 mm,
+  minimum required retirement thickness 5.5 mm, 50 mm mineral wool CUI insulation.

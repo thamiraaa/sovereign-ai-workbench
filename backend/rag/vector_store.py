@@ -139,8 +139,9 @@ def search_chunks(
     """
     top_k = top_k or config.rag.top_k
     col   = get_collection()
+    total_count = col.count()
 
-    if col.count() == 0:
+    if total_count == 0:
         return []
 
     where = {"doc_id": doc_id_filter} if doc_id_filter is not None else None
@@ -148,7 +149,7 @@ def search_chunks(
     try:
         kwargs: dict = dict(
             query_embeddings = [query_embedding],
-            n_results        = min(top_k, col.count()),
+            n_results        = min(top_k, total_count),
             include          = ["documents", "metadatas", "distances"],
         )
         if where:

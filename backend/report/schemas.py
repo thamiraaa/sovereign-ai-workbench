@@ -117,7 +117,7 @@ class ReportRequest(BaseModel):
     
     format: str = Field(
         ...,
-        description="Output format: docx, pdf, xlsx"
+        description="Output format: docx, pdf, xlsx, pptx"
     )
     template: str = Field(
         default="standard",
@@ -134,7 +134,7 @@ class ReportRequest(BaseModel):
     @validator("format")
     def validate_format(cls, v):
         """Ensure format is valid."""
-        valid_formats = {"docx", "pdf", "xlsx"}
+        valid_formats = {"docx", "pdf", "xlsx", "pptx"}
         if v.lower() not in valid_formats:
             raise ValueError(f"Format must be one of {valid_formats}, got {v}")
         return v.lower()

@@ -155,8 +155,13 @@ def _extract_docx(data: bytes, result: ExtractionResult) -> None:
     from docx import Document
 
     doc = Document(io.BytesIO(data))
-    paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
-    result.text = "\n".join(paragraphs)
+    parts = [p.text for p in doc.paragraphs if p.text.strip()]
+    for table in doc.tables:
+        for row in table.rows:
+            row_cells = [c.text.strip().replace("\n", " ") for c in row.cells]
+            if any(row_cells):
+                parts.append(" | ".join(row_cells))
+    result.text = "\n".join(parts)
     result.page_count = 1  # python-docx does not expose page count
 
 

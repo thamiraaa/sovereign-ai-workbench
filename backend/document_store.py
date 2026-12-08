@@ -105,10 +105,9 @@ def _migrate(c: sqlite3.Connection) -> None:
     c.commit()
 
 
-def _conn() -> sqlite3.Connection:
-    config.paths.logs.mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(str(_DB))
-    c.row_factory = sqlite3.Row
+def _conn():
+    from backend.db_encryption import connect_db
+    c = connect_db(_DB)
     c.executescript(_DDL)
     _migrate(c)
     c.commit()
@@ -155,10 +154,11 @@ def insert_document(
             )
             c.commit()
             return cur.lastrowid
-    except sqlite3.IntegrityError:
-        _log.debug("Duplicate sha256 for %s — skipping insert.", filename)
-        return None
     except Exception as exc:
+        from backend.db_encryption import DB_INTEGRITY_ERRORS
+        if isinstance(exc, DB_INTEGRITY_ERRORS):
+            _log.debug("Duplicate sha256 for %s — skipping insert.", filename)
+            return None
         _log.error("insert_document failed: %s", exc)
         return None
 

@@ -4,6 +4,11 @@
 
 [ollama]
 base_url = "http://localhost:11434"
+num_ctx = 4096
+num_predict = 1024
+# -1 = auto-offload all layers to GPU if available (0 = force CPU)
+num_gpu = -1
+keep_alive = "15m"
 
 [ocr]
 # Uncomment and set the full path if tesseract is not on your PATH.

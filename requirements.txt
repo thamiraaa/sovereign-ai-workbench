@@ -23,8 +23,14 @@ chromadb>=0.5.0          # Local vector database for RAG (Phase 3)
 reportlab>=4.0.0         # PDF report generation (Phase 6)
 openpyxl>=3.1.0          # XLSX report generation (Phase 6)
 
+# ── Security & Database Encryption ───────────────────────────────────────────
+cryptography>=42.0.0         # Fernet backup encryption & key derivation
+rotki-pysqlcipher3>=2026.12.1 # Live SQLCipher 4 database encryption (Python 3.14 Windows/Linux/macOS)
+
 # ── System monitoring ─────────────────────────────────────────────────────────
 psutil>=5.9.0            # Process and network monitoring (Phase 7)
 
 # ── Testing ───────────────────────────────────────────────────────────────────
 pytest>=8.0.0
+fastapi>=0.104.0         # FastAPI for HTTP API (Phase 6 optional backend)
+httpx>=0.25.0           # HTTPX for async HTTP requests (TestClient dependency)

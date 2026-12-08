@@ -8,6 +8,9 @@ from backend.report.schemas import (
 )
 from backend.report.templates import ReportTemplate, TemplateManager
 from backend.report.styles import StyleConfig, Branding
+from backend.report.docx_generator import DocxGenerator
+from backend.report.pdf_generator import PdfGenerator
+from backend.report.xlsx_generator import XlsxGenerator
 
 __all__ = [
     "ReportMetadata",
@@ -18,4 +21,7 @@ __all__ = [
     "TemplateManager",
     "StyleConfig",
     "Branding",
+    "DocxGenerator",
+    "PdfGenerator",
+    "XlsxGenerator",
 ]

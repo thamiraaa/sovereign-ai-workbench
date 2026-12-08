@@ -6,9 +6,20 @@ No cloud endpoints. No external APIs.
 """
 
 from __future__ import annotations
+import os
 from pathlib import Path
 from dataclasses import dataclass, field
 import tomllib  # stdlib in Python 3.11+
+
+# ── Air-gapped / Localhost Safeguards (must run before chromadb / requests) ──
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+_existing_no_proxy = os.environ.get("NO_PROXY", os.environ.get("no_proxy", ""))
+_local_hosts = [h.strip() for h in _existing_no_proxy.split(",") if h.strip()]
+for _host in ("localhost", "127.0.0.1", "::1"):
+    if _host not in _local_hosts:
+        _local_hosts.append(_host)
+os.environ["NO_PROXY"] = ",".join(_local_hosts)
+os.environ["no_proxy"] = os.environ["NO_PROXY"]
 
 
 # ── Project root (two levels up from this file) ───────────────────────────────
@@ -71,13 +82,20 @@ class _Paths:
 
 @dataclass(frozen=True)
 class _Ollama:
-    base_url:        str = "http://localhost:11434"
-    chat_endpoint:   str = "/api/chat"
-    tags_endpoint:   str = "/api/tags"
-    embed_endpoint:  str = "/api/embeddings"
-    request_timeout: int = 300
-    health_timeout:  int = 3
-    embed_timeout:   int = 30
+    base_url:               str = "http://localhost:11434"
+    chat_endpoint:          str = "/api/chat"
+    tags_endpoint:          str = "/api/tags"
+    embed_endpoint:         str = "/api/embeddings"
+    request_timeout:        int = 300
+    health_timeout:         int = 3
+    embed_timeout:          int = 30
+    connect_timeout:        int = 5
+    num_ctx:                int = 4096
+    num_predict:            int = 1024
+    num_gpu:                int = -1     # -1 = auto-offload all layers to GPU if present
+    num_thread:             int = 0      # 0 = let Ollama pick optimal CPU threads
+    keep_alive:             str = "15m"  # keep model hot in VRAM/RAM between prompts
+    availability_cache_ttl: int = 30
 
     @property
     def chat_url(self) -> str:
@@ -95,6 +113,12 @@ class _Ollama:
 def _make_ollama() -> _Ollama:
     return _Ollama(
         base_url=_t("ollama", "base_url", default="http://localhost:11434"),
+        request_timeout=int(_t("ollama", "request_timeout", default=300)),
+        num_ctx=int(_t("ollama", "num_ctx", default=4096)),
+        num_predict=int(_t("ollama", "num_predict", default=1024)),
+        num_gpu=int(_t("ollama", "num_gpu", default=-1)),
+        num_thread=int(_t("ollama", "num_thread", default=0)),
+        keep_alive=str(_t("ollama", "keep_alive", default="15m")),
     )
 
 
@@ -166,23 +190,27 @@ class _Documents:
     allowed_extensions: frozenset = frozenset({
         ".pdf", ".docx", ".txt", ".csv", ".xlsx", ".png", ".jpg", ".jpeg"
     })
-    max_upload_bytes:   int = 50 * 1024 * 1024   # 50 MB
-    max_preview_chars:  int = 10_000
-    max_doc_context:    int = 6_000              # chars sent to LLM
+    max_upload_bytes:     int = 50 * 1024 * 1024   # 50 MB
+    max_preview_chars:    int = 10_000
+    max_doc_context:      int = 6_000              # chars sent to LLM
+    max_chat_doc_context: int = 3_600              # bounded top-K attachment budget for chat
+    attachment_top_k:     int = 4                  # max retrieved chunks per attached doc
 
 
 # ── RAG ──────────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
 class _RAG:
-    embed_model:     str  = "nomic-embed-text:latest"
-    chroma_path:     Path = _ROOT / "knowledge_base" / "chroma"
-    collection_name: str  = "sovereign_docs"
-    chunk_size:      int  = 400
-    chunk_overlap:   int  = 40
-    top_k:           int  = 5
-    embed_timeout:   int  = 60
-    embed_batch_size: int = 8
+    embed_model:      str  = "nomic-embed-text:latest"
+    chroma_path:      Path = _ROOT / "knowledge_base" / "chroma"
+    collection_name:  str  = "sovereign_docs"
+    chunk_size:       int  = 400
+    chunk_overlap:    int  = 40
+    top_k:            int  = 5
+    embed_timeout:    int  = 60
+    embed_batch_size: int  = 8
+    max_context_chars: int = 3_600
+    query_cache_ttl:  int  = 120
 
 
 def _make_rag() -> _RAG:

@@ -118,7 +118,8 @@ def resume_after_approval(
         save_run(state)
         log_event("agent", "approval_granted",
                   {"run_id": run_id, "tool": pending["tool"]})
-        result = _execute_tool(reg, pending["tool"], pending["inputs"])
+        # Phase 6.5.3a: Pass execution state to generate_report for context extraction
+        result = _execute_tool(reg, pending["tool"], pending["inputs"], execution_state=state)
         step   = state.add_step(pending["tool"], pending["inputs"])
         obs    = _observe(pending["tool"], result)
         state.complete_step(step, result, obs)
@@ -199,7 +200,8 @@ def _run_loop(state: AgentState, reg: ToolRegistry) -> None:
         retries = 0
         result  = None
         while retries <= max_retries:
-            result = _execute_tool(reg, tool_name, tool_input)
+            # Phase 6.5.3a: Pass execution state to generate_report for context extraction
+            result = _execute_tool(reg, tool_name, tool_input, execution_state=state)
             if result["success"] or retries >= max_retries:
                 break
             retries += 1
@@ -229,6 +231,11 @@ def _run_loop(state: AgentState, reg: ToolRegistry) -> None:
 
 def _llm(prompt: str, timeout: int) -> str | None:
     """Call the local reasoning model. Returns response string or None."""
+    from backend.config_validation import is_local_endpoint
+    endpoint_url = getattr(config.ollama, "base_url", None) or getattr(config.ollama, "chat_url", "")
+    if endpoint_url and not is_local_endpoint(endpoint_url):
+        _log.error("Refused non-local Ollama URL: %s", endpoint_url)
+        return None
     model = config.agent.model
     try:
         resp = _requests.post(
@@ -499,11 +506,29 @@ def _requires_approval(tool_def, inputs: dict) -> bool:
     return False
 
 
-def _execute_tool(reg: ToolRegistry, name: str, inputs: dict) -> dict:
-    """Execute a tool and audit-log the call (never log full document text)."""
+def _execute_tool(reg: ToolRegistry, name: str, inputs: dict, execution_state=None) -> dict:
+    """Execute a tool and audit-log the call (never log full document text).
+    
+    Args:
+        reg: ToolRegistry with registered tools
+        name: Tool name to execute
+        inputs: Tool input parameters
+        execution_state: Optional AgentState to pass to tool (for context-aware processing)
+        
+    Returns:
+        Tool result dict
+    """
     log_event("agent", "tool_call",
               {"tool": name, "input_keys": list(inputs.keys())})
-    result = reg.execute(name, inputs)
+    
+    # Phase 6.5.3a: Pass execution state to generate_report if provided
+    if name == "generate_report" and execution_state is not None:
+        # Call generate_report directly with execution_state parameter
+        from backend.agent.tools import _tool_generate_report
+        result = _tool_generate_report(inputs, execution_state=execution_state)
+    else:
+        result = reg.execute(name, inputs)
+    
     log_event("agent", "tool_result",
               {"tool": name, "success": result.get("success"),
                "error": result.get("error", "")[:200]})
@@ -533,23 +558,32 @@ def _collect_sources(state: AgentState, result: dict) -> None:
         state.add_sources([{"ref": f"Generated report: {fname}"}])
 
 
+def _strip_thinking(raw: str) -> str:
+    """Remove <think>...</think> blocks emitted by reasoning models like qwen3."""
+    import re
+    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE)
+    return cleaned.strip()
+
+
 def _extract_json_array(raw: str) -> list[dict] | None:
     """Pull the first JSON array out of an LLM response string."""
+    cleaned = _strip_thinking(raw)
     try:
-        start = raw.index("[")
-        end   = raw.rindex("]") + 1
-        return json.loads(raw[start:end])
+        start = cleaned.index("[")
+        end   = cleaned.rindex("]") + 1
+        return json.loads(cleaned[start:end])
     except (ValueError, json.JSONDecodeError) as exc:
-        _log.warning("Could not parse plan JSON: %s | raw=%.200s", exc, raw)
+        _log.warning("Could not parse plan JSON: %s | raw=%.200s", exc, cleaned)
         return None
 
 
 def _extract_json_obj(raw: str) -> dict | None:
     """Pull the first JSON object out of an LLM response string."""
+    cleaned = _strip_thinking(raw)
     try:
-        start = raw.index("{")
-        end   = raw.rindex("}") + 1
-        return json.loads(raw[start:end])
+        start = cleaned.index("{")
+        end   = cleaned.rindex("}") + 1
+        return json.loads(cleaned[start:end])
     except (ValueError, json.JSONDecodeError) as exc:
-        _log.warning("Could not parse action JSON: %s | raw=%.200s", exc, raw)
+        _log.warning("Could not parse action JSON: %s | raw=%.200s", exc, cleaned)
         return None

@@ -10,7 +10,9 @@ from backend.rag.vector_store import (
     get_collection, add_chunks, search_chunks,
     delete_document_chunks, collection_stats, chunk_exists,
 )
-from backend.rag.rag_manager import ask, index_document, delete_from_index, RAGResult
+from backend.rag.rag_manager import (
+    ask, ask_stream, index_document, delete_from_index, clear_rag_cache, RAGResult,
+)
 from backend.rag.sync import (
     eligible_documents, reindex_document, purge_document_vectors,
     delete_document_everywhere, document_needs_reindex, compute_file_sha256,
@@ -21,7 +23,7 @@ __all__ = [
     "embed_texts", "embed_query", "check_embed_model",
     "get_collection", "add_chunks", "search_chunks",
     "delete_document_chunks", "collection_stats", "chunk_exists",
-    "ask", "index_document", "delete_from_index", "RAGResult",
+    "ask", "ask_stream", "index_document", "delete_from_index", "clear_rag_cache", "RAGResult",
     "eligible_documents", "reindex_document", "purge_document_vectors",
     "delete_document_everywhere", "document_needs_reindex", "compute_file_sha256",
 ]

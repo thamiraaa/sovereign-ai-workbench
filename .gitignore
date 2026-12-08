@@ -72,3 +72,23 @@ credentials.json
 # OS specific
 .vscode/settings.json
 .vscode/extensions.json
+
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite*
+*.log
+*.pid
+*.pem
+*.key
+logs/
+uploads/
+outputs/
+models/
+knowledge_base/chroma/
+backups/
