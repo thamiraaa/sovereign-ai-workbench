@@ -243,13 +243,18 @@ def _create_user(
     role: Role,
     full_name: Optional[str] = None,
     email: Optional[str] = None,
+    minimum_password_length: int = 12,
 ) -> tuple[bool, str]:
     if not username or not username.replace("_", "").isalnum():
         return False, "Username must contain only letters, numbers, and underscores."
     if len(username) < 3 or len(username) > 50:
         return False, "Username must be between 3 and 50 characters."
-    if len(password) < 12:
-        return False, "Password must be at least 12 characters."
+    if len(password) < minimum_password_length:
+        return False, "Password is required."
+    if email is not None:
+        email = email.strip().casefold()
+        if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            return False, "Enter a valid email address."
 
     hashed, salt = hash_password(password)
     conn = None
@@ -299,6 +304,7 @@ def create_user(
     *,
     full_name: Optional[str] = None,
     email: Optional[str] = None,
+    minimum_password_length: int = 12,
 ) -> bool:
     """
     Create a new user account.
@@ -311,48 +317,44 @@ def create_user(
     Returns:
         True if successful, False otherwise
     """
-    success, _ = _create_user(username, password, role, full_name, email)
+    success, _ = _create_user(
+        username,
+        password,
+        role,
+        full_name,
+        email,
+        minimum_password_length,
+    )
     return success
 
 
-def register_user(full_name: str, email: str, username: str, password: str) -> tuple[bool, str]:
+def register_user(username: str, email: str, password: str) -> tuple[bool, str]:
     """Register a self-service analyst account after validating profile fields."""
-    full_name = full_name.strip()
     email = email.strip().casefold()
     username = username.strip()
 
-    if not full_name or len(full_name) > 120:
-        return False, "Enter your full name (up to 120 characters)."
-    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+    if not email or len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         return False, "Enter a valid email address."
-    if (
-        len(username) < 3
-        or len(username) > 50
-        or not username.replace("_", "").isalnum()
-    ):
+    if not username or not username.replace("_", "").isalnum() or not 3 <= len(username) <= 50:
         return False, "Username must be 3-50 letters, numbers, or underscores."
-    if (
-        len(password) < 12
-        or not any(char.islower() for char in password)
-        or not any(char.isupper() for char in password)
-        or not any(char.isdigit() for char in password)
-        or not any(not char.isalnum() for char in password)
-    ):
-        return False, (
-            "Password must be at least 12 characters and include uppercase, "
-            "lowercase, a number, and a symbol."
-        )
+    if not password:
+        return False, "Password is required."
 
     return _create_user(
         username,
         password,
         Role.ANALYST,
-        full_name=full_name,
         email=email,
+        minimum_password_length=1,
     )
 
 
-def authenticate(username: str, password: str) -> Optional[User]:
+def authenticate(
+    username: str,
+    password: str,
+    *,
+    email_only: bool = False,
+) -> Optional[User]:
     """
     Authenticate a user with username or email and password.
     
@@ -368,12 +370,20 @@ def authenticate(username: str, password: str) -> Optional[User]:
         c = conn.cursor()
         
         identifier = username.strip()
-        c.execute("""
+        query = """
             SELECT username, password_hash, password_salt, role, created_at,
                    last_login, enabled, full_name, email
             FROM users
-            WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
-        """, (identifier, identifier.casefold()))
+            WHERE email = ? COLLATE NOCASE
+        """
+        params = (identifier.casefold(),)
+        if not email_only:
+            query += " OR username = ? COLLATE NOCASE"
+            params += (identifier,)
+        else:
+            query += " OR (username = ? COLLATE NOCASE AND (email IS NULL OR email = ''))"
+            params += (identifier,)
+        c.execute(query, params)
 
         rows = c.fetchall()
         conn.close()

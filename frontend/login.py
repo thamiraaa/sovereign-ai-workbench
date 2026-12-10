@@ -33,14 +33,12 @@ _log = get_logger(__name__)
 def _switch_auth_view(view: str) -> None:
     st.session_state["auth_view"] = view
     for key in (
+        "login_email",
         "login_password",
-        "login_show_password",
         "login_error",
-        "register_full_name",
         "register_email",
         "register_username",
         "register_password",
-        "register_confirm_password",
     ):
         st.session_state.pop(key, None)
 
@@ -50,16 +48,16 @@ def _clear_login_error() -> None:
 
 
 def _handle_login() -> None:
-    identifier = st.session_state.get("login_identifier", "").strip()
+    email = st.session_state.get("login_email", "").strip()
     password = st.session_state.get("login_password", "")
 
-    if not identifier or not password:
-        st.session_state["login_error"] = "Enter your email or username and password."
+    if not email or not password:
+        st.session_state["login_error"] = "Enter your email and password."
         return
 
-    user = authenticate(identifier, password)
+    user = authenticate(email, password, email_only=True)
     if user is None:
-        st.session_state["login_error"] = "Invalid email/username or password, or account disabled."
+        st.session_state["login_error"] = "Invalid email or password, or account disabled."
         return
 
     token = create_session(user.username)
@@ -106,44 +104,34 @@ def show_login_page():
 
         if not has_admin:
             st.warning(
-                "No administrator account exists yet. Create the initial administrator "
-                "account below to secure this SOVEREIGN deployment."
+                "No administrator account exists yet. The first registered account will be the administrator."
             )
             with st.form("initial_admin_setup_form"):
-                st.markdown("#### Initial Administrator Setup")
-                admin_user = st.text_input(
-                    "Administrator Username",
-                    placeholder="3-50 chars (alphanumeric + underscore)",
-                )
-                admin_pw1 = st.text_input(
-                    "Password (min 12 characters)",
-                    type="password",
-                    placeholder="Enter a strong password",
-                )
-                admin_pw2 = st.text_input(
-                    "Confirm Password",
-                    type="password",
-                    placeholder="Re-enter password",
-                )
+                st.markdown("#### Create Account")
+                admin_user = st.text_input("Username")
+                admin_email = st.text_input("Email")
+                admin_password = st.text_input("Password", type="password")
                 submitted = st.form_submit_button(
-                    "Create Administrator & Continue",
+                    "Register",
                     use_container_width=True,
                     type="primary",
                 )
                 if submitted:
                     if not admin_user or len(admin_user.strip()) < 3 or not admin_user.strip().replace("_", "").isalnum():
                         st.error("Username must be 3-50 alphanumeric/underscore characters.")
-                    elif len(admin_pw1) < 12:
-                        st.error("Password must be at least 12 characters.")
-                    elif admin_pw1 != admin_pw2:
-                        st.error("Passwords do not match.")
                     else:
-                        ok = create_user(admin_user.strip(), admin_pw1, Role.ADMINISTRATOR)
+                        ok = create_user(
+                            admin_user.strip(),
+                            admin_password,
+                            Role.ADMINISTRATOR,
+                            email=admin_email,
+                            minimum_password_length=1,
+                        )
                         if ok:
-                            st.success(f"Administrator '{admin_user.strip()}' created. Please log in.")
+                            st.success("Registration successful. Sign in with your email.")
                             st.rerun()
                         else:
-                            st.error("Could not create administrator account. Check logs.")
+                            st.error("Could not create account. Check the email and try again.")
         else:
             if st.session_state.get("auth_view") not in {"login", "register"}:
                 st.session_state["auth_view"] = "login"
@@ -151,37 +139,28 @@ def show_login_page():
             if st.session_state["auth_view"] == "register":
                 st.markdown("#### Create Your Account")
                 with st.form("register_form", clear_on_submit=True):
-                    full_name = st.text_input("Full Name", max_chars=120)
-                    email = st.text_input("Email", max_chars=254)
                     username = st.text_input(
                         "Username",
                         help="3-50 characters; letters, numbers, and underscores.",
                     )
-                    password = st.text_input(
-                        "Password",
-                        type="password",
-                        help="At least 12 characters with uppercase, lowercase, a number, and a symbol.",
-                    )
-                    confirm_password = st.text_input("Confirm Password", type="password")
+                    email = st.text_input("Email")
+                    password = st.text_input("Password", type="password")
                     submitted = st.form_submit_button(
-                        "Create Account",
+                        "Register",
                         use_container_width=True,
                         type="primary",
                     )
 
                 if submitted:
-                    if password != confirm_password:
-                        st.error("Passwords do not match.")
+                    ok, message = register_user(username, email, password)
+                    if ok:
+                        st.session_state["auth_view"] = "login"
+                        st.session_state["auth_success"] = (
+                            "Registration successful. Sign in with your email."
+                        )
+                        st.rerun()
                     else:
-                        ok, message = register_user(full_name, email, username, password)
-                        if ok:
-                            st.session_state["auth_view"] = "login"
-                            st.session_state["auth_success"] = (
-                                "Registration successful. Sign in with your email or username."
-                            )
-                            st.rerun()
-                        else:
-                            st.error(message)
+                        st.error(message)
 
                 st.button(
                     "Back to Sign In",
@@ -195,21 +174,20 @@ def show_login_page():
 
                 st.markdown("#### Sign In")
                 st.text_input(
-                    "Email or Username",
-                    placeholder="Enter your email or username",
-                    key="login_identifier",
+                    "Email",
+                    placeholder="Enter your email",
+                    key="login_email",
                     on_change=_clear_login_error,
                 )
-                show_password = st.checkbox("Show password", key="login_show_password")
                 st.text_input(
                     "Password",
-                    type="default" if show_password else "password",
+                    type="password",
                     placeholder="Enter your password",
                     key="login_password",
                     on_change=_clear_login_error,
                 )
                 st.button(
-                    "Sign In",
+                    "Login",
                     use_container_width=True,
                     type="primary",
                     on_click=_handle_login,
@@ -220,11 +198,10 @@ def show_login_page():
                     st.error(login_error)
 
                 st.button(
-                    "Register Now",
+                    "Register",
                     on_click=_switch_auth_view,
                     args=("register",),
                 )
-                st.caption("Forgot your password? Contact your system administrator for a reset.")
 
         st.markdown("""
         <div style="margin-top: 24px; text-align: center; color: #7D705C; font-size: 0.85em; border-top: 1px solid #E9DEC7; padding-top: 16px;">

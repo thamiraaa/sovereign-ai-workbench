@@ -172,9 +172,8 @@ class TestRegistration:
         monkeypatch.setattr(auth, "_AUTH_DB", tmp_path / "auth.db")
 
         success, message = register_user(
-            "Jane Doe",
-            "Jane.Doe@Example.com",
             "jane_doe",
+            "Jane.Doe@Example.com",
             "StrongPassword123!",
         )
 
@@ -183,10 +182,12 @@ class TestRegistration:
         user = authenticate("JANE.DOE@example.com", "StrongPassword123!")
         assert user is not None
         assert user.username == "jane_doe"
-        assert user.full_name == "Jane Doe"
         assert user.email == "jane.doe@example.com"
         assert user.role == Role.ANALYST
         assert authenticate("JANE_DOE", "StrongPassword123!") is not None
+        assert authenticate(
+            "jane_doe", "StrongPassword123!", email_only=True
+        ) is None
         assert authenticate("jane.doe@example.com", "IncorrectPassword123!") is None
 
         conn = auth._get_auth_conn()
@@ -203,38 +204,38 @@ class TestRegistration:
         monkeypatch.setattr(auth, "_AUTH_DB", tmp_path / "auth.db")
 
         assert register_user(
-            "Jane Doe", "jane@example.com", "jane_doe", "StrongPassword123!"
+            "jane_doe", "jane@example.com", "StrongPassword123!"
         )[0] is True
         duplicate_username = register_user(
-            "Other User", "other@example.com", "JANE_DOE", "OtherPassword123!"
+            "JANE_DOE", "other@example.com", "OtherPassword123!"
         )
         duplicate_email = register_user(
-            "Other User", "JANE@example.com", "other_user", "OtherPassword123!"
+            "other_user", "JANE@example.com", "OtherPassword123!"
         )
 
         assert duplicate_username == (False, "That username or email is already registered.")
         assert duplicate_email == (False, "That username or email is already registered.")
 
-    def test_registration_validates_email_and_password(self, tmp_path, monkeypatch):
+    def test_registration_validates_email_and_requires_a_password(self, tmp_path, monkeypatch):
         from backend import auth
         monkeypatch.setattr(auth, "_AUTH_DB", tmp_path / "auth.db")
 
         bad_email = register_user(
-            "Jane Doe", "not-an-email", "jane_doe", "StrongPassword123!"
+            "jane_doe", "not-an-email", "x"
         )
-        weak_password = register_user(
-            "Jane Doe", "jane@example.com", "jane_doe", "short"
+        empty_password = register_user(
+            "jane_doe", "jane@example.com", ""
         )
-        weak_composition = register_user(
-            "Jane Doe", "jane@example.com", "jane_doe", "lowercasepassword123!"
+        simple_password = register_user(
+            "jane_doe", "jane@example.com", "x"
         )
 
         assert bad_email[0] is False
         assert "email" in bad_email[1].lower()
-        assert weak_password[0] is False
-        assert "password" in weak_password[1].lower()
-        assert weak_composition[0] is False
-        assert "uppercase" in weak_composition[1].lower()
+        assert empty_password[0] is False
+        assert "password" in empty_password[1].lower()
+        assert simple_password[0] is True
+        assert authenticate("jane@example.com", "x", email_only=True) is not None
 
     def test_registration_migrates_existing_auth_database(self, tmp_path, monkeypatch):
         from backend import auth
@@ -271,7 +272,7 @@ class TestRegistration:
 
         existing_user = authenticate("legacy_admin", "LegacyStrongPass123!")
         success, _ = register_user(
-            "Jane Doe", "jane@example.com", "jane_doe", "StrongPassword123!"
+            "jane_doe", "jane@example.com", "StrongPassword123!"
         )
 
         assert existing_user is not None
