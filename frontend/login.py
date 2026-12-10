@@ -22,11 +22,58 @@ from backend.auth import (
     create_session,
     create_user,
     ensure_admin_exists,
+    register_user,
 )
 from backend.utils import get_logger
 from frontend.styles import inject_css
 
 _log = get_logger(__name__)
+
+
+def _switch_auth_view(view: str) -> None:
+    st.session_state["auth_view"] = view
+    for key in (
+        "login_password",
+        "login_show_password",
+        "login_error",
+        "register_full_name",
+        "register_email",
+        "register_username",
+        "register_password",
+        "register_confirm_password",
+    ):
+        st.session_state.pop(key, None)
+
+
+def _clear_login_error() -> None:
+    st.session_state.pop("login_error", None)
+
+
+def _handle_login() -> None:
+    identifier = st.session_state.get("login_identifier", "").strip()
+    password = st.session_state.get("login_password", "")
+
+    if not identifier or not password:
+        st.session_state["login_error"] = "Enter your email or username and password."
+        return
+
+    user = authenticate(identifier, password)
+    if user is None:
+        st.session_state["login_error"] = "Invalid email/username or password, or account disabled."
+        return
+
+    token = create_session(user.username)
+    if not token:
+        st.session_state["login_error"] = "Failed to create a session. Please try again."
+        return
+
+    st.session_state.authenticated = True
+    st.session_state.user = user
+    st.session_state.session_token = token
+    st.session_state.login_time = datetime.now(timezone.utc).isoformat()
+    st.session_state.pop("login_password", None)
+    st.session_state.pop("login_error", None)
+    _log.info("User logged in: %s", user.username)
 
 
 def show_login_page():
@@ -98,47 +145,86 @@ def show_login_page():
                         else:
                             st.error("Could not create administrator account. Check logs.")
         else:
-            with st.form("login_form"):
-                username = st.text_input(
-                    "Username",
-                    placeholder="Enter your username",
-                    key="login_username",
+            if st.session_state.get("auth_view") not in {"login", "register"}:
+                st.session_state["auth_view"] = "login"
+
+            if st.session_state["auth_view"] == "register":
+                st.markdown("#### Create Your Account")
+                with st.form("register_form", clear_on_submit=True):
+                    full_name = st.text_input("Full Name", max_chars=120)
+                    email = st.text_input("Email", max_chars=254)
+                    username = st.text_input(
+                        "Username",
+                        help="3-50 characters; letters, numbers, and underscores.",
+                    )
+                    password = st.text_input(
+                        "Password",
+                        type="password",
+                        help="At least 12 characters with uppercase, lowercase, a number, and a symbol.",
+                    )
+                    confirm_password = st.text_input("Confirm Password", type="password")
+                    submitted = st.form_submit_button(
+                        "Create Account",
+                        use_container_width=True,
+                        type="primary",
+                    )
+
+                if submitted:
+                    if password != confirm_password:
+                        st.error("Passwords do not match.")
+                    else:
+                        ok, message = register_user(full_name, email, username, password)
+                        if ok:
+                            st.session_state["auth_view"] = "login"
+                            st.session_state["auth_success"] = (
+                                "Registration successful. Sign in with your email or username."
+                            )
+                            st.rerun()
+                        else:
+                            st.error(message)
+
+                st.button(
+                    "Back to Sign In",
+                    on_click=_switch_auth_view,
+                    args=("login",),
                 )
-                password = st.text_input(
+            else:
+                success_message = st.session_state.pop("auth_success", None)
+                if success_message:
+                    st.success(success_message)
+
+                st.markdown("#### Sign In")
+                st.text_input(
+                    "Email or Username",
+                    placeholder="Enter your email or username",
+                    key="login_identifier",
+                    on_change=_clear_login_error,
+                )
+                show_password = st.checkbox("Show password", key="login_show_password")
+                st.text_input(
                     "Password",
-                    type="password",
+                    type="default" if show_password else "password",
                     placeholder="Enter your password",
                     key="login_password",
+                    on_change=_clear_login_error,
                 )
-                login_submitted = st.form_submit_button(
-                    "🔓 Sign In",
+                st.button(
+                    "Sign In",
                     use_container_width=True,
                     type="primary",
+                    on_click=_handle_login,
                 )
 
-                if login_submitted:
-                    if not username.strip():
-                        st.error("Please enter your username.")
-                    elif not password:
-                        st.error("Please enter your password.")
-                    else:
-                        user = authenticate(username.strip(), password)
-                        if user:
-                            token = create_session(username.strip())
-                            if token:
-                                st.session_state.authenticated = True
-                                st.session_state.user = user
-                                st.session_state.session_token = token
-                                st.session_state.login_time = datetime.now(timezone.utc).isoformat()
-                                _log.info("User logged in: %s", username.strip())
-                                st.rerun()
-                            else:
-                                st.error("Failed to create session. Please try again.")
-                        else:
-                            st.error("Invalid username or password, or account disabled.")
-                            _log.warning("Failed login attempt for user: %s", username.strip())
+                login_error = st.session_state.get("login_error")
+                if login_error:
+                    st.error(login_error)
 
-            st.caption("Need an account? Contact your system administrator.")
+                st.button(
+                    "Register Now",
+                    on_click=_switch_auth_view,
+                    args=("register",),
+                )
+                st.caption("Forgot your password? Contact your system administrator for a reset.")
 
         st.markdown("""
         <div style="margin-top: 24px; text-align: center; color: #7D705C; font-size: 0.85em; border-top: 1px solid #E9DEC7; padding-top: 16px;">

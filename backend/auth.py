@@ -13,6 +13,7 @@ Passwords hashed with PBKDF2-SHA256 (stdlib hashlib).
 """
 
 import hashlib
+import re
 import secrets
 import sqlite3
 from dataclasses import dataclass
@@ -104,6 +105,8 @@ class User:
     created_at: str
     last_login: Optional[str] = None
     enabled: bool = True
+    full_name: Optional[str] = None
+    email: Optional[str] = None
 
 
 @dataclass
@@ -181,8 +184,21 @@ def _init_auth_db():
             role TEXT NOT NULL,
             created_at TEXT NOT NULL,
             last_login TEXT,
-            enabled INTEGER DEFAULT 1
+            enabled INTEGER DEFAULT 1,
+            full_name TEXT,
+            email TEXT
         )
+    """)
+
+    user_columns = {row[1] for row in c.execute("PRAGMA table_info(users)")}
+    if "full_name" not in user_columns:
+        c.execute("ALTER TABLE users ADD COLUMN full_name TEXT")
+    if "email" not in user_columns:
+        c.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    c.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
+        ON users(email COLLATE NOCASE)
+        WHERE email IS NOT NULL AND email != ''
     """)
     
     # Sessions table
@@ -221,67 +237,127 @@ def _get_auth_conn():
 
 # ── User Management ──────────────────────────────────────────────────────────
 
-def create_user(username: str, password: str, role: Role) -> bool:
+def _create_user(
+    username: str,
+    password: str,
+    role: Role,
+    full_name: Optional[str] = None,
+    email: Optional[str] = None,
+) -> tuple[bool, str]:
+    if not username or not username.replace("_", "").isalnum():
+        return False, "Username must contain only letters, numbers, and underscores."
+    if len(username) < 3 or len(username) > 50:
+        return False, "Username must be between 3 and 50 characters."
+    if len(password) < 12:
+        return False, "Password must be at least 12 characters."
+
+    hashed, salt = hash_password(password)
+    conn = None
+    try:
+        conn = _get_auth_conn()
+        c = conn.cursor()
+        c.execute("BEGIN IMMEDIATE")
+        query = "SELECT 1 FROM users WHERE username = ? COLLATE NOCASE"
+        params: tuple[object, ...] = (username,)
+        if email:
+            query += " OR email = ? COLLATE NOCASE"
+            params += (email,)
+        if c.execute(query, params).fetchone():
+            conn.rollback()
+            return False, "That username or email is already registered."
+
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        c.execute("""
+            INSERT INTO users (
+                username, password_hash, password_salt, role, created_at, full_name, email
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (username, hashed, salt, role.value, now, full_name, email))
+        conn.commit()
+    except Exception as e:
+        if conn is not None:
+            conn.rollback()
+        from backend.db_encryption import DB_INTEGRITY_ERRORS
+        if isinstance(e, DB_INTEGRITY_ERRORS):
+            _log.warning("Duplicate account rejected for username: %s", username)
+            return False, "That username or email is already registered."
+        _log.error("Failed to create user %s: %s", username, e)
+        return False, "Unable to create the account. Please try again."
+    finally:
+        if conn is not None:
+            conn.close()
+
+    _log.info("User created: %s (%s)", username, role.value)
+    _auth_audit("user_created", username, {"role": role.value})
+    return True, "Account created."
+
+
+def create_user(
+    username: str,
+    password: str,
+    role: Role,
+    *,
+    full_name: Optional[str] = None,
+    email: Optional[str] = None,
+) -> bool:
     """
     Create a new user account.
-    
+
     Args:
         username: Unique username (alphanumeric + underscore)
         password: Plain text password (should be validated for strength)
         role: User role
-        
+
     Returns:
         True if successful, False otherwise
     """
-    # Validate username
-    if not username or not username.replace('_', '').isalnum():
-        _log.warning(f"Invalid username format: {username}")
-        return False
-    
-    if len(username) > 50 or len(username) < 3:
-        _log.warning(f"Username length invalid: {username}")
-        return False
-    
-    # Validate password
-    if len(password) < 12:
-        _log.warning(f"Password too short for user {username}")
-        return False
-    
-    # Hash password
-    hashed, salt = hash_password(password)
-    
-    try:
-        conn = _get_auth_conn()
-        c = conn.cursor()
-        
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        c.execute("""
-            INSERT INTO users (username, password_hash, password_salt, role, created_at)
-            VALUES (?, ?, ?, ?, ?)
-        """, (username, hashed, salt, role.value, now))
-        
-        conn.commit()
-        conn.close()
-        
-        _log.info(f"User created: {username} ({role.value})")
-        _auth_audit("user_created", username, {"role": role.value})
-        return True
-        
-    except Exception as e:
-        from backend.db_encryption import DB_INTEGRITY_ERRORS
-        if isinstance(e, DB_INTEGRITY_ERRORS):
-            _log.warning(f"User already exists: {username}")
-            return False
-        _log.error(f"Failed to create user {username}: {e}")
-        return False
+    success, _ = _create_user(username, password, role, full_name, email)
+    return success
+
+
+def register_user(full_name: str, email: str, username: str, password: str) -> tuple[bool, str]:
+    """Register a self-service analyst account after validating profile fields."""
+    full_name = full_name.strip()
+    email = email.strip().casefold()
+    username = username.strip()
+
+    if not full_name or len(full_name) > 120:
+        return False, "Enter your full name (up to 120 characters)."
+    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return False, "Enter a valid email address."
+    if (
+        len(username) < 3
+        or len(username) > 50
+        or not username.replace("_", "").isalnum()
+    ):
+        return False, "Username must be 3-50 letters, numbers, or underscores."
+    if (
+        len(password) < 12
+        or not any(char.islower() for char in password)
+        or not any(char.isupper() for char in password)
+        or not any(char.isdigit() for char in password)
+        or not any(not char.isalnum() for char in password)
+    ):
+        return False, (
+            "Password must be at least 12 characters and include uppercase, "
+            "lowercase, a number, and a symbol."
+        )
+
+    return _create_user(
+        username,
+        password,
+        Role.ANALYST,
+        full_name=full_name,
+        email=email,
+    )
 
 
 def authenticate(username: str, password: str) -> Optional[User]:
     """
-    Authenticate a user with username and password.
+    Authenticate a user with username or email and password.
     
     Args:
-        username: Username
+        username: Username or email address
         password: Plain text password
         
     Returns:
@@ -291,47 +367,55 @@ def authenticate(username: str, password: str) -> Optional[User]:
         conn = _get_auth_conn()
         c = conn.cursor()
         
+        identifier = username.strip()
         c.execute("""
-            SELECT username, password_hash, password_salt, role, created_at, last_login, enabled
-            FROM users WHERE username = ?
-        """, (username,))
-        
-        row = c.fetchone()
+            SELECT username, password_hash, password_salt, role, created_at,
+                   last_login, enabled, full_name, email
+            FROM users
+            WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
+        """, (identifier, identifier.casefold()))
+
+        rows = c.fetchall()
         conn.close()
-        
-        if not row:
-            _auth_audit("login_failed", username, {"reason": "user_not_found"})
-            _log.warning(f"Login failed: user not found ({username})")
+
+        if len(rows) != 1:
+            _auth_audit("login_failed", None, {"reason": "user_not_found_or_ambiguous"})
+            _log.warning("Login failed: no unique account matched the submitted identifier")
             return None
+
+        row = rows[0]
+        account_username = row["username"]
         
         if not row['enabled']:
-            _auth_audit("login_failed", username, {"reason": "user_disabled"})
-            _log.warning(f"Login failed: user disabled ({username})")
+            _auth_audit("login_failed", account_username, {"reason": "user_disabled"})
+            _log.warning("Login failed: user disabled (%s)", account_username)
             return None
         
         # Verify password
         if not verify_password(password, row['password_hash'], row['password_salt']):
-            _auth_audit("login_failed", username, {"reason": "invalid_password"})
-            _log.warning(f"Login failed: invalid password ({username})")
+            _auth_audit("login_failed", account_username, {"reason": "invalid_password"})
+            _log.warning("Login failed: invalid password (%s)", account_username)
             return None
         
         # Update last login
         conn = _get_auth_conn()
         c = conn.cursor()
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        c.execute("UPDATE users SET last_login = ? WHERE username = ?", (now, username))
+        c.execute("UPDATE users SET last_login = ? WHERE username = ?", (now, account_username))
         conn.commit()
         conn.close()
         
-        _auth_audit("login_success", username, {})
-        _log.info(f"User authenticated: {username}")
+        _auth_audit("login_success", account_username, {})
+        _log.info("User authenticated: %s", account_username)
         
         return User(
-            username=username,
+            username=account_username,
             role=Role(row['role']),
             created_at=row['created_at'],
             last_login=now,
-            enabled=bool(row['enabled'])
+            enabled=bool(row['enabled']),
+            full_name=row["full_name"],
+            email=row["email"],
         )
         
     except Exception as e:
@@ -346,7 +430,7 @@ def get_user(username: str) -> Optional[User]:
         c = conn.cursor()
         
         c.execute("""
-            SELECT username, role, created_at, last_login, enabled
+            SELECT username, role, created_at, last_login, enabled, full_name, email
             FROM users WHERE username = ?
         """, (username,))
         
@@ -361,7 +445,9 @@ def get_user(username: str) -> Optional[User]:
             role=Role(row['role']),
             created_at=row['created_at'],
             last_login=row['last_login'],
-            enabled=bool(row['enabled'])
+            enabled=bool(row['enabled']),
+            full_name=row["full_name"],
+            email=row["email"],
         )
     except Exception as e:
         _log.error(f"Failed to get user {username}: {e}")
@@ -449,7 +535,8 @@ def list_users() -> list[User]:
     try:
         conn = _get_auth_conn()
         rows = conn.execute(
-            "SELECT username, role, created_at, last_login, enabled FROM users ORDER BY username"
+            "SELECT username, role, created_at, last_login, enabled, full_name, email "
+            "FROM users ORDER BY username"
         ).fetchall()
         conn.close()
         return [
@@ -459,6 +546,8 @@ def list_users() -> list[User]:
                 created_at=r["created_at"],
                 last_login=r["last_login"],
                 enabled=bool(r["enabled"]),
+                full_name=r["full_name"],
+                email=r["email"],
             )
             for r in rows
         ]

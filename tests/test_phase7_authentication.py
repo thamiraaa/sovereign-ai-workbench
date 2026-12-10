@@ -8,6 +8,7 @@ Comprehensive tests for the new authentication system.
 import sys
 import tempfile
 import shutil
+import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +19,7 @@ from backend.auth import (
     hash_password, verify_password,
     Role, Permission, ROLE_PERMISSIONS,
     create_user, authenticate, get_user, disable_user,
+    register_user,
     create_session, verify_session, invalidate_session,
     has_permission, require_permission,
     cleanup_expired_sessions,
@@ -160,6 +162,125 @@ class TestUserManagement:
         # Should fail to authenticate
         user = authenticate("testuser", "SecurePass123!")
         assert user is None
+
+
+class TestRegistration:
+    """Test self-service registration and the existing user database migration."""
+
+    def test_registration_hashes_password_and_authenticates_by_email(self, tmp_path, monkeypatch):
+        from backend import auth
+        monkeypatch.setattr(auth, "_AUTH_DB", tmp_path / "auth.db")
+
+        success, message = register_user(
+            "Jane Doe",
+            "Jane.Doe@Example.com",
+            "jane_doe",
+            "StrongPassword123!",
+        )
+
+        assert success is True
+        assert message == "Account created."
+        user = authenticate("JANE.DOE@example.com", "StrongPassword123!")
+        assert user is not None
+        assert user.username == "jane_doe"
+        assert user.full_name == "Jane Doe"
+        assert user.email == "jane.doe@example.com"
+        assert user.role == Role.ANALYST
+        assert authenticate("JANE_DOE", "StrongPassword123!") is not None
+        assert authenticate("jane.doe@example.com", "IncorrectPassword123!") is None
+
+        conn = auth._get_auth_conn()
+        row = conn.execute(
+            "SELECT password_hash, password_salt FROM users WHERE username = ?",
+            ("jane_doe",),
+        ).fetchone()
+        conn.close()
+        assert row["password_hash"] != "StrongPassword123!"
+        assert row["password_salt"]
+
+    def test_registration_rejects_duplicate_username_and_email(self, tmp_path, monkeypatch):
+        from backend import auth
+        monkeypatch.setattr(auth, "_AUTH_DB", tmp_path / "auth.db")
+
+        assert register_user(
+            "Jane Doe", "jane@example.com", "jane_doe", "StrongPassword123!"
+        )[0] is True
+        duplicate_username = register_user(
+            "Other User", "other@example.com", "JANE_DOE", "OtherPassword123!"
+        )
+        duplicate_email = register_user(
+            "Other User", "JANE@example.com", "other_user", "OtherPassword123!"
+        )
+
+        assert duplicate_username == (False, "That username or email is already registered.")
+        assert duplicate_email == (False, "That username or email is already registered.")
+
+    def test_registration_validates_email_and_password(self, tmp_path, monkeypatch):
+        from backend import auth
+        monkeypatch.setattr(auth, "_AUTH_DB", tmp_path / "auth.db")
+
+        bad_email = register_user(
+            "Jane Doe", "not-an-email", "jane_doe", "StrongPassword123!"
+        )
+        weak_password = register_user(
+            "Jane Doe", "jane@example.com", "jane_doe", "short"
+        )
+        weak_composition = register_user(
+            "Jane Doe", "jane@example.com", "jane_doe", "lowercasepassword123!"
+        )
+
+        assert bad_email[0] is False
+        assert "email" in bad_email[1].lower()
+        assert weak_password[0] is False
+        assert "password" in weak_password[1].lower()
+        assert weak_composition[0] is False
+        assert "uppercase" in weak_composition[1].lower()
+
+    def test_registration_migrates_existing_auth_database(self, tmp_path, monkeypatch):
+        from backend import auth
+        auth_db = tmp_path / "auth.db"
+        password_hash, password_salt = hash_password("LegacyStrongPass123!")
+        conn = sqlite3.connect(auth_db)
+        with conn:
+            conn.execute("""
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    password_salt TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    last_login TEXT,
+                    enabled INTEGER DEFAULT 1
+                )
+            """)
+            conn.execute("""
+                INSERT INTO users (
+                    username, password_hash, password_salt, role, created_at
+                )
+                VALUES (?, ?, ?, ?, ?)
+            """, (
+                "legacy_admin",
+                password_hash,
+                password_salt,
+                Role.ADMINISTRATOR.value,
+                "2026-01-01T00:00:00+00:00",
+            ))
+        conn.close()
+        monkeypatch.setattr(auth, "_AUTH_DB", auth_db)
+
+        existing_user = authenticate("legacy_admin", "LegacyStrongPass123!")
+        success, _ = register_user(
+            "Jane Doe", "jane@example.com", "jane_doe", "StrongPassword123!"
+        )
+
+        assert existing_user is not None
+        assert existing_user.role == Role.ADMINISTRATOR
+        assert success is True
+        conn = sqlite3.connect(auth_db)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+        conn.close()
+        assert {"full_name", "email"}.issubset(columns)
 
 
 class TestSessionManagement:
